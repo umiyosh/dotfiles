@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ~/dotfiles/vim-plug-update.sh（Neovim プラグインと treesitter parser の更新）の日次実行。
+  setup.sh の deployLaunchAgents が ~/Library/LaunchAgents へリンクで置く。
+  結果は ~/Library/Application Support/vim-plug-update/ の status.json と logs/vim-plug-update-*.log に残る。
+  PATH は nvim・git・tree-sitter（Homebrew）、node・cargo（/usr/local/bin）、cc・make・curl（/usr/bin）が
+  ログイン shell の場合と同じ実体に解決される並び。ログイン shell を挟まないので、ここで渡す。
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.umiyosh.vim-plug-update</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/yoshikazu.umino/Library/Application Support/vim-plug-update/bin/vim-plug-update-wrapper.sh</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>6</integer>
+    <key>Minute</key>
+    <integer>45</integer>
+  </dict>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Users/yoshikazu.umino/.cargo/bin</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/yoshikazu.umino/Library/Application Support/vim-plug-update/logs/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/yoshikazu.umino/Library/Application Support/vim-plug-update/logs/launchd.err.log</string>
+</dict>
+</plist>
