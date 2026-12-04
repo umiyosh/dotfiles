@@ -143,6 +143,23 @@ function deployTmuxPowerline() {
   fi
 }
 
+function deployLaunchAgents() {
+  # launchd の日次ジョブ（macOS のみ）。plist とラッパーは dotfiles からのリンクで置き、未登録なら登録する
+  case "${OSTYPE}" in
+  darwin*) ;;
+  *) return 0 ;;
+  esac
+  local label="ai.umiyosh.vim-plug-update"
+  local base="$HOME/Library/Application Support/vim-plug-update"
+  local plist="$HOME/Library/LaunchAgents/$label.plist"
+  mkdir -p "$base/bin" "$HOME/Library/LaunchAgents"
+  ln -sfn "$HOME/dotfiles/launchd/vim-plug-update-wrapper.sh" "$base/bin/vim-plug-update-wrapper.sh"
+  ln -sfn "$HOME/dotfiles/launchd/$label.plist" "$plist"
+  if ! launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
+    launchctl bootstrap "gui/$(id -u)" "$plist"
+  fi
+}
+
 function installTerminfo() {
   # tmux の中の Neovim が波線と下線の色を出せるよう、Smulx・Setulc を足した tmux-256color を入れる
   tic -x -o "$HOME/.terminfo" "$HOME/dotfiles/terminfo/tmux-256color.src"
@@ -157,6 +174,7 @@ function installTerminfo() {
   installFzf
   setupNeovimPlugins
   deployTmuxPowerline
+  deployLaunchAgents
   installTerminfo
   setupGhAliases
 }
