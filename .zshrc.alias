@@ -261,6 +261,11 @@ function help() {
 # alias clr='ENABLE_BACKGROUND_TASKS=1 claude --resume'
 alias yolo='ENABLE_BACKGROUND_TASKS=1 claude --dangerously-skip-permissions'
 
+# 会社用の Orca。データの置き場所を分けると、個人用の Orca と並べて動く 2 つ目の Orca になる
+function orca-work() {
+  ORCA_USER_DATA_PATH="$HOME/Library/Application Support/orca-work" orca "$@"
+}
+
 
 setopt autonamedirs
 setopt CDABLE_VARS
