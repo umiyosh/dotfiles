@@ -113,33 +113,11 @@ function setupGhAliases() {
   fi
 }
 
-function deployTmuxPowerline() {
-  # Ensure XDG config dir exists
-  local TP_SRC_DIR="$HOME/dotfiles/.config/tmux-powerline"
-  local TP_DEST_DIR="$HOME/.config/tmux-powerline"
-
-  if [[ ! -d "$HOME/.config" ]]; then
-    mkdir -p "$HOME/.config"
-  fi
-
-  # Link config directory
-  if [[ -L "$TP_DEST_DIR" ]]; then
-    # If it's a symlink but points elsewhere, replace it
-    local current_target
-    current_target="$(readlink "$TP_DEST_DIR")"
-    if [[ "$current_target" != "$TP_SRC_DIR" ]]; then
-      rm -f "$TP_DEST_DIR"
-      ln -s "$TP_SRC_DIR" "$TP_DEST_DIR"
-    fi
-  elif [[ -d "$TP_DEST_DIR" ]]; then
-    # Backup existing dir then link
-    local backup_dir
-    backup_dir="${TP_DEST_DIR}.bak-$(date +%Y%m%d%H%M%S)"
-    mv "$TP_DEST_DIR" "$backup_dir"
-    ln -s "$TP_SRC_DIR" "$TP_DEST_DIR"
-    echo "Backed up existing $TP_DEST_DIR to $backup_dir and created symlink."
-  else
-    ln -s "$TP_SRC_DIR" "$TP_DEST_DIR"
+function installTmuxJump() {
+  # prefix + j（.tmux.conf）が実行する tmux-jump のスクリプト。TPM を使わないので自分で入れる
+  local target_dir="$HOME/.tmux/plugins/tmux-jump"
+  if [[ ! -d "$target_dir" ]]; then
+    git clone https://github.com/schasse/tmux-jump.git "$target_dir"
   fi
 }
 
@@ -173,7 +151,7 @@ function installTerminfo() {
   installZgen
   installFzf
   setupNeovimPlugins
-  deployTmuxPowerline
+  installTmuxJump
   deployLaunchAgents
   installTerminfo
   setupGhAliases
