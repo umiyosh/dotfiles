@@ -99,7 +99,8 @@ def descendants(root):
 
 
 def jump_prompt(fd, buf):
-    # prefix（C-t）+ j を押し、tmux-jump の入力欄 "char:" が画面に出るまでの秒数。測ったら Esc で閉じる
+    # prefix（C-t）+ j を押し、tmux-jump の入力欄 "char:" が画面に出るまでの秒数。
+    # 測ったら画面に無い文字を打って閉じる。Esc で閉じると tmux-jump は mktemp の空ファイルを $TMPDIR に残す
     mark = len(buf)
     t = time.monotonic()
     os.write(fd, b"\x14j")
@@ -108,14 +109,16 @@ def jump_prompt(fd, buf):
         drain(fd, buf, time.monotonic() + 0.01)
         if b"char:" in buf[mark:]:
             elapsed = time.monotonic() - t
-    os.write(fd, b"\x1b")
+    os.write(fd, "§".encode())
     drain(fd, buf, time.monotonic() + 1.5)
     return elapsed
 
 
 def bench_cmux(home, wsid, watch):
     sock = f"cmux-{wsid}"
-    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    # CMUX_* は外す。本物の CMUX_SURFACE_ID が渡ると、.tmux.conf のフックが使っている cmux へ知らせてしまう
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("CMUX_") and k not in ("TMUX", "TMUX_PANE", "ZDOTDIR")}
     env.update(HOME=home, CMUX_WORKSPACE_ID=wsid, TERM="xterm-256color")
     t = time.monotonic()
     pid, fd = pty.fork()
