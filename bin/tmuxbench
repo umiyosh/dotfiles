@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""tmux の起動時間とステータスバーの背景処理を測る。
+
+使っている tmux サーバーには触れない。試験用のソケット（probe-* と cmux-probe-*）だけを作り、
+終わったらそのサーバーだけを止める。
+
+  bin/tmuxbench [-f CONF] [-n 5] [--watch 30]
+
+  server  新しいサーバーの起動: tmux -L probe-… -f CONF new-session -d -x 200 -y 50 の時間
+  cmux    cmux の経路: CMUX_WORKSPACE_ID を試験用の値にしてログインシェルの zsh を擬似端末で起動し、
+          .zshrc の exec tmux -L cmux-… から最初のプロンプト（❯）が出るまでの時間。
+          tmux は $HOME/.tmux.conf を読むので、HOME の中身をシンボリックリンクで写した一時 HOME を作り、
+          .tmux.conf だけを CONF に差し替える（~/.tmux.conf は書き換えない）
+  watch   最後の cmux 試験のサーバーを指定秒数動かし、ペインのシェル以外にサーバーが起動したプロセスを数える。
+          あわせてステータスバーの書式（display -p）と prefix + j の割り当て（list-keys）を表示する
+"""
+import argparse
+import os
+import pty
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import fcntl
+import termios
+
+PROMPT = "❯".encode()
+
+
+def tmux(sock, *args):
+    return subprocess.run(["tmux", "-L", sock, *args], capture_output=True, text=True)
+
+
+SOCKDIR = os.path.join(os.environ.get("TMUX_TMPDIR", "/tmp"), f"tmux-{os.getuid()}")
+
+
+def stop(sock):
+    # kill-server はソケットファイルを残すので、試験用のソケットは自分で消す
+    tmux(sock, "kill-server")
+    path = os.path.join(SOCKDIR, sock)
+    if os.path.exists(path):
+        os.unlink(path)
+
+
+def bench_server(conf, n):
+    times = []
+    for i in range(n):
+        sock = f"probe-tmuxbench-{os.getpid()}-{i}"
+        t = time.monotonic()
+        subprocess.run(["tmux", "-L", sock, "-f", conf, "new-session", "-d", "-x", "200", "-y", "50"], check=True)
+        times.append(time.monotonic() - t)
+        stop(sock)
+    return times
+
+
+def mirror_home(conf):
+    real = os.path.expanduser("~")
+    fake = tempfile.mkdtemp(prefix="tmuxbench-home-")
+    for name in os.listdir(real):
+        if name in (".tmux.conf", ".zsh_history", ".zhistory"):
+            continue
+        os.symlink(os.path.join(real, name), os.path.join(fake, name))
+    shutil.copy(conf, os.path.join(fake, ".tmux.conf"))
+    return fake
+
+
+def drain(fd, buf, until):
+    while time.monotonic() < until:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                return False
+            if not data:
+                return False
+            buf.extend(data)
+    return True
+
+
+def descendants(root):
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,args="], capture_output=True, text=True).stdout
+    procs = {}
+    for line in out.splitlines():
+        pid, ppid, *args = line.split(None, 2)
+        procs[int(pid)] = (int(ppid), args[0] if args else "")
+    found, todo = {}, [root]
+    while todo:
+        p = todo.pop()
+        for pid, (ppid, args) in procs.items():
+            if ppid == p and pid not in found:
+                found[pid] = args
+                todo.append(pid)
+    return found
+
+
+def bench_cmux(home, wsid, watch):
+    sock = f"cmux-{wsid}"
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("TMUX", "CMUX_")) and k not in ("ZDOTDIR",)}
+    env.update(HOME=home, CMUX_WORKSPACE_ID=wsid, TERM="xterm-256color")
+    t = time.monotonic()
+    pid, fd = pty.fork()
+    if pid == 0:
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 200, 0, 0))
+        os.chdir(home)
+        os.execve("/bin/zsh", ["-zsh"], env)
+    buf = bytearray()
+    elapsed = None
+    deadline = t + 90
+    while time.monotonic() < deadline and elapsed is None:
+        if not drain(fd, buf, time.monotonic() + 0.05):
+            break
+        if PROMPT in buf:
+            elapsed = time.monotonic() - t
+    result = {"elapsed": elapsed, "sock": sock}
+    if watch and elapsed is not None:
+        drain(fd, buf, time.monotonic() + 6)
+        client = tmux(sock, "list-clients", "-F", "#{client_name}").stdout.split()[0]
+        result["status_right"] = tmux(sock, "display", "-p", "-c", client, "#{T:status-right}").stdout.strip()
+        result["status_left"] = tmux(sock, "display", "-p", "-c", client, "#{T:status-left}").stdout.strip()
+        result["jump"] = tmux(sock, "list-keys", "-T", "prefix", "j").stdout.strip()
+        result["jobs"] = [o for o in ("status-left", "status-right") if "#(" in tmux(sock, "show", "-gv", o).stdout]
+        panes = {int(x) for x in tmux(sock, "list-panes", "-a", "-F", "#{pane_pid}").stdout.split()}
+        server = int(tmux(sock, "display", "-p", "#{pid}").stdout)
+        seen = {}
+        end = time.monotonic() + watch
+        while time.monotonic() < end:
+            for p, args in descendants(server).items():
+                if p not in panes:
+                    seen.setdefault(p, args)
+            drain(fd, buf, time.monotonic() + 0.5)
+        result["seen"] = seen
+        result["not_ready"] = b"not ready" in buf
+    stop(sock)
+    os.close(fd)
+    os.waitpid(pid, 0)
+    return result
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-f", dest="conf", default=os.path.expanduser("~/.tmux.conf"))
+    ap.add_argument("-n", type=int, default=5)
+    ap.add_argument("--watch", type=int, default=30)
+    a = ap.parse_args()
+    conf = os.path.abspath(a.conf)
+    ok = True
+
+    print(f"conf: {conf}")
+    st = bench_server(conf, a.n)
+    print("server  new-session (s): " + " ".join(f"{x:.2f}" for x in st))
+    ok &= max(st) < 1
+
+    home = mirror_home(conf)
+    try:
+        runs = [bench_cmux(home, f"probe-tmuxbench-{os.getpid()}-{i}", a.watch if i == a.n - 1 else 0)
+                for i in range(a.n)]
+    finally:
+        shutil.rmtree(home)
+    ct = [r["elapsed"] for r in runs]
+    print("cmux    first prompt (s): " + " ".join("timeout" if x is None else f"{x:.2f}" for x in ct))
+    ok &= all(x is not None and x < 3 for x in ct)
+
+    last = runs[-1]
+    if "seen" in last:
+        cmds = list(last["seen"].values())
+        print(f"watch   {a.watch}s: processes started by the server other than the pane shell: {len(cmds)}")
+        for c in sorted(set(cmds)):
+            print(f"          {cmds.count(c):3d}  {c[:100]}")
+        print(f"#() in status-left/right: {last['jobs']}, '<not ready>' drawn: {last['not_ready']}")
+        print(f"status-left : {last['status_left']!r}")
+        print(f"status-right: {last['status_right']!r}")
+        print(f"prefix j    : {last['jump']}")
+        ok &= not cmds and not last["jobs"] and "tmux-jump/scripts/tmux-jump.sh" in last["jump"]
+
+    left = [s for s in os.listdir(SOCKDIR) if "tmuxbench" in s]
+    print(f"leftover sockets: {left}")
+    print("PASS" if ok and not left else "FAIL")
+    sys.exit(0 if ok and not left else 1)
+
+
+if __name__ == "__main__":
+    main()
