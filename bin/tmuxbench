@@ -12,7 +12,8 @@
           tmux は $HOME/.tmux.conf を読むので、HOME の中身をシンボリックリンクで写した一時 HOME を作り、
           .tmux.conf だけを CONF に差し替える（~/.tmux.conf は書き換えない）
   watch   最後の cmux 試験のサーバーを指定秒数動かし、ペインのシェル以外にサーバーが起動したプロセスを数える。
-          あわせてステータスバーの書式（display -p）と prefix + j の割り当て（list-keys）を表示する
+          あわせてステータスバーの書式（display -p）、prefix + j の割り当て（list-keys）、
+          prefix + j を押してから tmux-jump の入力欄が出るまでの時間（5 回）を表示する
 """
 import argparse
 import os
@@ -97,10 +98,24 @@ def descendants(root):
     return found
 
 
+def jump_prompt(fd, buf):
+    # prefix（C-t）+ j を押し、tmux-jump の入力欄 "char:" が画面に出るまでの秒数。測ったら Esc で閉じる
+    mark = len(buf)
+    t = time.monotonic()
+    os.write(fd, b"\x14j")
+    elapsed = None
+    while time.monotonic() < t + 10 and elapsed is None:
+        drain(fd, buf, time.monotonic() + 0.01)
+        if b"char:" in buf[mark:]:
+            elapsed = time.monotonic() - t
+    os.write(fd, b"\x1b")
+    drain(fd, buf, time.monotonic() + 1.5)
+    return elapsed
+
+
 def bench_cmux(home, wsid, watch):
     sock = f"cmux-{wsid}"
-    env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("TMUX", "CMUX_")) and k not in ("ZDOTDIR",)}
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
     env.update(HOME=home, CMUX_WORKSPACE_ID=wsid, TERM="xterm-256color")
     t = time.monotonic()
     pid, fd = pty.fork()
@@ -108,36 +123,40 @@ def bench_cmux(home, wsid, watch):
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 200, 0, 0))
         os.chdir(home)
         os.execve("/bin/zsh", ["-zsh"], env)
-    buf = bytearray()
-    elapsed = None
-    deadline = t + 90
-    while time.monotonic() < deadline and elapsed is None:
-        if not drain(fd, buf, time.monotonic() + 0.05):
-            break
-        if PROMPT in buf:
-            elapsed = time.monotonic() - t
-    result = {"elapsed": elapsed, "sock": sock}
-    if watch and elapsed is not None:
-        drain(fd, buf, time.monotonic() + 6)
-        client = tmux(sock, "list-clients", "-F", "#{client_name}").stdout.split()[0]
-        result["status_right"] = tmux(sock, "display", "-p", "-c", client, "#{T:status-right}").stdout.strip()
-        result["status_left"] = tmux(sock, "display", "-p", "-c", client, "#{T:status-left}").stdout.strip()
-        result["jump"] = tmux(sock, "list-keys", "-T", "prefix", "j").stdout.strip()
-        result["jobs"] = [o for o in ("status-left", "status-right") if "#(" in tmux(sock, "show", "-gv", o).stdout]
-        panes = {int(x) for x in tmux(sock, "list-panes", "-a", "-F", "#{pane_pid}").stdout.split()}
-        server = int(tmux(sock, "display", "-p", "#{pid}").stdout)
-        seen = {}
-        end = time.monotonic() + watch
-        while time.monotonic() < end:
-            for p, args in descendants(server).items():
-                if p not in panes:
-                    seen.setdefault(p, args)
-            drain(fd, buf, time.monotonic() + 0.5)
-        result["seen"] = seen
-        result["not_ready"] = b"not ready" in buf
-    stop(sock)
-    os.close(fd)
-    os.waitpid(pid, 0)
+    result = {"elapsed": None, "sock": sock}
+    try:
+        buf = bytearray()
+        elapsed = None
+        deadline = t + 90
+        while time.monotonic() < deadline and elapsed is None:
+            if not drain(fd, buf, time.monotonic() + 0.05):
+                break
+            if PROMPT in buf:
+                elapsed = time.monotonic() - t
+        result["elapsed"] = elapsed
+        if watch and elapsed is not None:
+            drain(fd, buf, time.monotonic() + 6)
+            client = tmux(sock, "list-clients", "-F", "#{client_name}").stdout.split()[0]
+            result["status_right"] = tmux(sock, "display", "-p", "-c", client, "#{T:status-right}").stdout.strip()
+            result["status_left"] = tmux(sock, "display", "-p", "-c", client, "#{T:status-left}").stdout.strip()
+            result["jump"] = tmux(sock, "list-keys", "-T", "prefix", "j").stdout.strip()
+            result["jobs"] = [o for o in ("status-left", "status-right") if "#(" in tmux(sock, "show", "-gv", o).stdout]
+            panes = {int(x) for x in tmux(sock, "list-panes", "-a", "-F", "#{pane_pid}").stdout.split()}
+            server = int(tmux(sock, "display", "-p", "#{pid}").stdout)
+            seen = {}
+            end = time.monotonic() + watch
+            while time.monotonic() < end:
+                for p, args in descendants(server).items():
+                    if p not in panes:
+                        seen.setdefault(p, args)
+                drain(fd, buf, time.monotonic() + 0.5)
+            result["seen"] = seen
+            result["not_ready"] = b"not ready" in buf
+            result["jump_prompt"] = [jump_prompt(fd, buf) for _ in range(5)]
+    finally:
+        stop(sock)
+        os.close(fd)
+        os.waitpid(pid, 0)
     return result
 
 
@@ -175,6 +194,7 @@ def main():
         print(f"status-left : {last['status_left']!r}")
         print(f"status-right: {last['status_right']!r}")
         print(f"prefix j    : {last['jump']}")
+        print("prefix j -> 'char:' prompt (s): " + " ".join("timeout" if x is None else f"{x:.2f}" for x in last["jump_prompt"]))
         ok &= not cmds and not last["jobs"] and "tmux-jump/scripts/tmux-jump.sh" in last["jump"]
 
     left = [s for s in os.listdir(SOCKDIR) if "tmuxbench" in s]
