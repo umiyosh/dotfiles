@@ -118,6 +118,7 @@ function installTmuxJump() {
   local target_dir="$HOME/.tmux/plugins/tmux-jump"
   if [[ ! -d "$target_dir" ]]; then
     git clone https://github.com/schasse/tmux-jump.git "$target_dir"
+    git -C "$target_dir" checkout -q b547c5ec10fc33baa75953479892007e8eca34a0
   fi
 }
 
