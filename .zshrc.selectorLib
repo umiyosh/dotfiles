@@ -13,12 +13,17 @@ selector() {
     --bind 'ctrl-s:toggle-up'
   )
 
+  # fzf-tmux は #!/usr/bin/env bash で Homebrew の bash になり、そこから tmux を呼ぶたびに
+  # 0.3〜3 秒止まるので、/bin/bash で動かす。見つからないときは素の fzf-tmux を呼び、エラーはそのまま出す
+  local -a fzf_tmux=(fzf-tmux)
+  (( $+commands[fzf-tmux] )) && fzf_tmux=(/bin/bash "${commands[fzf-tmux]}")
+
   if [[ -n "${IN_TMUX_POPUP-}" ]]; then
     fzf "${fzf_opts[@]}" "$@"
   elif [[ -n "${SELECTOR_POPUP_SIZE-}" ]]; then
-    fzf-tmux -p "${SELECTOR_POPUP_SIZE}" "${fzf_opts[@]}" "$@"
+    "${fzf_tmux[@]}" -p "${SELECTOR_POPUP_SIZE}" "${fzf_opts[@]}" "$@"
   else
-    fzf-tmux -p "${fzf_opts[@]}" "$@"
+    "${fzf_tmux[@]}" -p "${fzf_opts[@]}" "$@"
   fi
 }
 

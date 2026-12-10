@@ -1,4 +1,5 @@
-#!/usr/bin/env bash
+#!/bin/bash
+# Homebrew の bash から tmux を呼ぶと 1 回 0.3〜3 秒止まることがあるので、/bin/bash（3.2）で動かす
 
 cmd=$1
 shift
