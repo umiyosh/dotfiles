@@ -1,0 +1,73 @@
+#!/usr/bin/python3 -I
+"""Go のビルドキャッシュを上限まで減らす。内蔵は launchd（ai.umiyosh.go-cache-trim）が 1 時間ごとに、
+外付けは .zshrc が 1 時間に 1 回まで裏で呼ぶ（launchd からは macOS の保護で外付けに触れない）。
+
+go 自身は 5 日使わないものしか消さないので、1 日で 100 GB まで膨らむことがある。
+使用中のビルドを壊さないよう、2 時間以内に使ったものは上限を超えていても残す
+（go は使ったファイルの更新時刻を、1 時間以上古いときだけ書き直す）。
+使い方: go-cache-trim [--dry-run] [<フォルダ>=<上限 GB> ...]
+"""
+import os
+import sys
+import time
+
+DEFAULTS = [
+    (os.path.expanduser("~/Library/Caches/go-build"), 20.0),
+]
+KEEP_SECONDS = 2 * 3600
+GB = 1 << 30
+
+
+def trim(root, limit_gb, dry):
+    if not os.path.isdir(root):
+        return "無いので飛ばした"
+    subs = [os.path.join(root, f"{i:02x}") for i in range(256)]
+    entries = []
+    for sub in subs:
+        try:
+            with os.scandir(sub) as it:
+                for e in it:
+                    # キャッシュの中身は <16 進>-a と <16 進>-d だけ。ほかは触らない
+                    if e.name[-2:] in ("-a", "-d") and not e.is_symlink():
+                        st = e.stat(follow_symlinks=False)
+                        entries.append((st.st_mtime, st.st_blocks * 512, e.path, e.is_dir()))
+        except FileNotFoundError:
+            continue
+    total = sum(e[1] for e in entries)
+    before, limit = total, limit_gb * GB
+    if total <= limit:
+        return f"{before / GB:.1f} GB（上限 {limit_gb:g} GB 以下）"
+    cutoff, removed = time.time() - KEEP_SECONDS, 0
+    # 毎回消さずに済むよう、上限の 8 割まで減らす
+    for mtime, size, path, is_dir in sorted(entries):
+        if total <= limit * 0.8 or mtime > cutoff:
+            break
+        if is_dir:
+            continue
+        if not dry:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
+        total -= size
+        removed += 1
+    note = "" if total <= limit else "。残りは 2 時間以内に使ったもの"
+    return f"{before / GB:.1f} GB → {total / GB:.1f} GB（{removed} 個{'を消す予定' if dry else 'を消した'}{note}）"
+
+
+def main(argv):
+    dry = "--dry-run" in argv
+    args = [a for a in argv if a != "--dry-run"]
+    targets = [(p, float(g)) for p, g in (a.rsplit("=", 1) for a in args)] or DEFAULTS
+    failed = 0
+    for root, limit in targets:
+        try:
+            result = trim(root, limit, dry)
+        except OSError as e:
+            result, failed = f"失敗: {e}", 1
+        print(time.strftime("%Y-%m-%dT%H:%M:%S%z"), root, result, flush=True)
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

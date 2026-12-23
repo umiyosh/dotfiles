@@ -127,6 +127,21 @@ if [[ -n "$TMUX" && -n "$CMUX_SURFACE_ID" ]]; then
   add-zsh-hook chpwd _cmux_tmux_report_pwd
 fi
 
+# 開いたままのシェルで外付けを抜き差ししても、Go のキャッシュの置き場所を選び直す（関数は .zshenv）
+if (( $+functions[_go_cache_select] )); then
+  autoload -Uz add-zsh-hook
+  add-zsh-hook preexec _go_cache_select
+  # 外付けのキャッシュは、つながっているときだけ 1 時間に 1 回まで裏で 40 GB まで減らす
+  _go_cache_trim_external() {
+    [[ "$GOCACHE" == /Volumes/data/go-build ]] || return 0
+    local stamp=~/Library/Caches/go-cache-trim.external
+    [[ -z "$(find "$stamp" -mmin -60 2>/dev/null)" ]] || return 0
+    touch "$stamp"
+    ~/dotfiles/bin/go-cache-trim "$GOCACHE=40" >> ~/Library/Logs/go-cache-trim.log 2>&1 &!
+  }
+  add-zsh-hook precmd _go_cache_trim_external
+fi
+
 # gvmのcdフックを最終的に無効化（Claude Code環境対策）
 # この行は絶対に.zshrcの最後に置くこと
 unset -f cd 2>/dev/null

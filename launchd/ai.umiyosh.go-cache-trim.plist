@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Go のビルドキャッシュを 1 時間ごとに上限の 20 GB まで減らす。
+  外付けの分は、macOS の保護で launchd から触れないので .zshrc が受け持つ。
+  setup.sh の deployLaunchAgents が ~/Library/LaunchAgents へリンクで置く。
+  結果は ~/Library/Logs/go-cache-trim.log に残る。
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.umiyosh.go-cache-trim</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>-I</string>
+    <string>/Users/yoshikazu.umino/dotfiles/bin/go-cache-trim</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>3600</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/yoshikazu.umino/Library/Logs/go-cache-trim.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/yoshikazu.umino/Library/Logs/go-cache-trim.log</string>
+</dict>
+</plist>

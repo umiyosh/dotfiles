@@ -123,20 +123,22 @@ function installTmuxJump() {
 }
 
 function deployLaunchAgents() {
-  # launchd の日次ジョブ（macOS のみ）。plist とラッパーは dotfiles からのリンクで置き、未登録なら登録する
+  # launchd の定期ジョブ（macOS のみ）。plist とラッパーは dotfiles からのリンクで置き、未登録なら登録する
   case "${OSTYPE}" in
   darwin*) ;;
   *) return 0 ;;
   esac
-  local label="ai.umiyosh.vim-plug-update"
   local base="$HOME/Library/Application Support/vim-plug-update"
-  local plist="$HOME/Library/LaunchAgents/$label.plist"
   mkdir -p "$base/bin" "$HOME/Library/LaunchAgents"
   ln -sfn "$HOME/dotfiles/launchd/vim-plug-update-wrapper.sh" "$base/bin/vim-plug-update-wrapper.sh"
-  ln -sfn "$HOME/dotfiles/launchd/$label.plist" "$plist"
-  if ! launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
-    launchctl bootstrap "gui/$(id -u)" "$plist"
-  fi
+  local label plist
+  for label in ai.umiyosh.vim-plug-update ai.umiyosh.go-cache-trim; do
+    plist="$HOME/Library/LaunchAgents/$label.plist"
+    ln -sfn "$HOME/dotfiles/launchd/$label.plist" "$plist"
+    if ! launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
+      launchctl bootstrap "gui/$(id -u)" "$plist"
+    fi
+  done
 }
 
 function installTerminfo() {
