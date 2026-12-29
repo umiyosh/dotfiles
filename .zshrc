@@ -131,15 +131,19 @@ fi
 if (( $+functions[_go_cache_select] )); then
   autoload -Uz add-zsh-hook
   add-zsh-hook preexec _go_cache_select
-  # 外付けのキャッシュは、つながっているときだけ 1 時間に 1 回まで裏で 40 GB まで減らす
-  _go_cache_trim_external() {
-    [[ "$GOCACHE" == /Volumes/data/go-build ]] || return 0
-    local stamp=~/Library/Caches/go-cache-trim.external
+  # 外付けのキャッシュは、つながっているときだけ 1 時間に 1 回まで裏で上限（Go 8 GB、「後で聞く」の Cargo 15 GB）まで減らす
+  _build_cache_trim_external() {
+    local root=/Volumes/data/build-cache/20261230
+    [[ "$GOCACHE" == "$root/go-build" ]] || return 0
+    local stamp=~/Library/Caches/build-cache-trim.external
     [[ -z "$(find "$stamp" -mmin -60 2>/dev/null)" ]] || return 0
     touch "$stamp"
-    ~/dotfiles/bin/go-cache-trim "$GOCACHE=40" >> ~/Library/Logs/go-cache-trim.log 2>&1 &!
+    ~/dotfiles/bin/go-cache-trim "$root/go-build=8" >> ~/Library/Logs/go-cache-trim.log 2>&1 &!
+    if [[ -x ~/.local/bin/cargo-target-trim ]]; then
+      ~/.local/bin/cargo-target-trim --external "$root" >> ~/Library/Logs/cargo-target-trim.log 2>&1 &!
+    fi
   }
-  add-zsh-hook precmd _go_cache_trim_external
+  add-zsh-hook precmd _build_cache_trim_external
 fi
 
 # gvmのcdフックを最終的に無効化（Claude Code環境対策）
