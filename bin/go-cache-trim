@@ -12,7 +12,7 @@ import sys
 import time
 
 DEFAULTS = [
-    (os.path.expanduser("~/Library/Caches/go-build"), 20.0),
+    (os.path.expanduser("~/Library/Caches/go-build"), 8.0),
 ]
 KEEP_SECONDS = 2 * 3600
 GB = 1 << 30
